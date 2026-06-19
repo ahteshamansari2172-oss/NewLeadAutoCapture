@@ -1,0 +1,945 @@
+/**
+ * ============================================================
+ * RANK 13 — NEW LEAD AUTO-CAPTURE
+ * Smart Lead Capture → Airtable CRM → Telegram Alert → Email Sequence
+ * ============================================================
+ * 
+ * Features:
+ * - Auto-creates Google Form with qualification fields
+ * - Real-time sync to Airtable CRM with lead scoring
+ * - Instant Telegram alerts with rich formatting
+ * - Conditional welcome emails based on lead score
+ * - 3-step auto follow-up sequence with stop conditions
+ * - Full duplicate prevention with merge logic
+ * - Source attribution and conversion tracking
+ * - Advanced analytics dashboard
+ * 
+ * Author: Ahtesham's Automation Empire
+ * Version: 1.0.0
+ */
+
+const CONFIG = {
+  BUSINESS_NAME: "Your Company",
+  BUSINESS_EMAIL: "noreply@yourcompany.com",
+  ADMIN_EMAILS: ["admin@yourcompany.com"],
+  TELEGRAM_BOT_TOKEN: "YOUR_BOT_TOKEN",
+  TELEGRAM_CHAT_ID: "YOUR_CHAT_ID",
+  AIRTABLE_API_KEY: "YOUR_AIRTABLE_API_KEY",
+  AIRTABLE_BASE_ID: "YOUR_AIRTABLE_BASE_ID",
+  AIRTABLE_TABLE_NAME: "Leads",
+  EMAIL_FROM_NAME: "Your Company",
+  REPLY_TO_EMAIL: "support@yourcompany.com",
+  ENABLE_LEAD_SCORING: true,
+  ENABLE_TELEGRAM_ALERTS: true,
+  ENABLE_WELCOME_EMAILS: true,
+  ENABLE_FOLLOW_UP_SEQUENCE: true,
+  MAX_FOLLOW_UP_DAYS: 7,
+  LEAD_SCORE_HOT_THRESHOLD: 70,
+  LEAD_SCORE_WARM_THRESHOLD: 40,
+  DUPLICATE_CHECK_WINDOW_DAYS: 30,
+};
+
+const SHEETS = {
+  SETTINGS: "Settings",
+  LEADS: "Leads",
+  SCORING_RULES: "Scoring Rules",
+  FOLLOW_UP_LOG: "Follow Up Log",
+  EMAIL_TEMPLATES: "Email Templates",
+  ANALYTICS: "Analytics",
+  ERROR_LOG: "Errors",
+};
+
+const COLORS = {
+  HEADER_BG: "#4285F4", HEADER_TEXT: "#FFFFFF", SUCCESS: "#34A853",
+  WARNING: "#FBBC04", ERROR: "#EA4335", INFO: "#4285F4",
+  NEUTRAL: "#9AA0A6", HIGHLIGHT: "#FFF8E1", STALE: "#FCE8E6",
+  HOT: "#EA4335", WARM: "#FBBC04", COLD: "#4285F4",
+};
+
+function initializeLeadCapture() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) throw new Error("Failed to get spreadsheet");
+    buildSettingsSheet(ss);
+    buildLeadsSheet(ss);
+    buildScoringRulesSheet(ss);
+    buildFollowUpLogSheet(ss);
+    buildEmailTemplatesSheet(ss);
+    buildAnalyticsSheet(ss);
+    buildErrorLogSheet(ss);
+    linkFormToSheet(ss);
+    installFormTriggers();
+    createCustomMenu();
+    populateSampleData(ss);
+    refreshAnalytics(ss);
+    SpreadsheetApp.getUi().alert("Lead Capture System Initialized!");
+    logInfo("Lead Capture initialized successfully");
+  } catch (e) {
+    logError("initializeLeadCapture", e);
+    SpreadsheetApp.getUi().alert("Initialization Error: " + e.message);
+  }
+}
+
+function buildSettingsSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.SETTINGS);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.SETTINGS); } else { sheet.clear(); }
+    const data = [
+      ["LEAD CAPTURE SYSTEM SETTINGS", "", "", ""],
+      ["", "", "", ""],
+      ["BUSINESS INFO", "", "", ""],
+      ["Business Name", CONFIG.BUSINESS_NAME, "Your company name", "TEXT"],
+      ["Business Email", CONFIG.BUSINESS_EMAIL, "Sender email", "EMAIL"],
+      ["Reply-To Email", CONFIG.REPLY_TO_EMAIL, "Reply address", "EMAIL"],
+      ["Admin Emails", CONFIG.ADMIN_EMAILS.join(", "), "Comma-separated", "EMAIL_LIST"],
+      ["", "", "", ""],
+      ["TELEGRAM CONFIG", "", "", ""],
+      ["Bot Token", "HIDDEN", "Get from @BotFather", "SECRET"],
+      ["Chat ID", "HIDDEN", "Your Telegram chat ID", "SECRET"],
+      ["Enable Telegram Alerts", CONFIG.ENABLE_TELEGRAM_ALERTS ? "YES" : "NO", "Instant notifications", "YES_NO"],
+      ["", "", "", ""],
+      ["AIRTABLE CONFIG", "", "", ""],
+      ["API Key", "HIDDEN", "Airtable API key", "SECRET"],
+      ["Base ID", "HIDDEN", "Airtable base ID", "SECRET"],
+      ["Table Name", CONFIG.AIRTABLE_TABLE_NAME, "Leads table name", "TEXT"],
+      ["", "", "", ""],
+      ["LEAD SCORING", "", "", ""],
+      ["Enable Lead Scoring", CONFIG.ENABLE_LEAD_SCORING ? "YES" : "NO", "Auto-score leads", "YES_NO"],
+      ["Hot Threshold", CONFIG.LEAD_SCORE_HOT_THRESHOLD, "Score for HOT leads", "NUMBER"],
+      ["Warm Threshold", CONFIG.LEAD_SCORE_WARM_THRESHOLD, "Score for WARM leads", "NUMBER"],
+      ["", "", "", ""],
+      ["FOLLOW-UP", "", "", ""],
+      ["Enable Welcome Emails", CONFIG.ENABLE_WELCOME_EMAILS ? "YES" : "NO", "Auto-send welcome", "YES_NO"],
+      ["Enable Follow-Up Sequence", CONFIG.ENABLE_FOLLOW_UP_SEQUENCE ? "YES" : "NO", "Auto follow-up", "YES_NO"],
+      ["Max Follow-Up Days", CONFIG.MAX_FOLLOW_UP_DAYS, "Sequence duration", "NUMBER"],
+      ["", "", "", ""],
+      ["SYSTEM STATUS", "", "", ""],
+      ["Last Initialized", new Date().toLocaleString(), "Auto-updated", "READONLY"],
+      ["Total Leads Captured", "0", "Auto-updated", "READONLY"],
+      ["Hot Leads", "0", "Auto-updated", "READONLY"],
+      ["Warm Leads", "0", "Auto-updated", "READONLY"],
+      ["Cold Leads", "0", "Auto-updated", "READONLY"],
+      ["Conversion Rate", "0%", "Auto-updated", "READONLY"],
+    ];
+    sheet.getRange(1, 1, data.length, 4).setValues(data);
+    sheet.getRange(1, 1, 1, 4).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    [3, 9, 14, 19, 24, 29].forEach(row => { sheet.getRange(row, 1, 1, 4).mergeAcross().setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold"); });
+    sheet.setColumnWidth(1, 25); sheet.setColumnWidth(2, 35); sheet.setColumnWidth(3, 40); sheet.setColumnWidth(4, 15);
+    const yesNoRule = SpreadsheetApp.newDataValidation().requireValueInList(["YES", "NO"], true).build();
+    [12, 20, 25, 26].forEach(row => { sheet.getRange(row, 2).setDataValidation(yesNoRule); });
+    logInfo("Settings sheet built");
+  } catch (e) { logError("buildSettingsSheet", e); }
+}
+
+function buildLeadsSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.LEADS); } else { sheet.clear(); }
+    const data = [
+      ["LEADS CRM", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+      ["", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+      ["Lead ID", "Timestamp", "Name", "Email", "Phone", "Company", "Job Title", "Industry", "Budget", "Timeline", "Source", "Lead Score", "Status", "Priority", "Last Contact", "Notes"],
+    ];
+    sheet.getRange(1, 1, data.length, 16).setValues(data);
+    sheet.getRange(1, 1, 1, 16).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(3, 1, 1, 16).setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold");
+    const statusRule = SpreadsheetApp.newDataValidation().requireValueInList(["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL", "NEGOTIATION", "WON", "LOST", "NURTURE"], true).build();
+    const priorityRule = SpreadsheetApp.newDataValidation().requireValueInList(["HOT", "WARM", "COLD"], true).build();
+    sheet.getRange(4, 13, 1000, 1).setDataValidation(statusRule);
+    sheet.getRange(4, 14, 1000, 1).setDataValidation(priorityRule);
+    const rules = [
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("HOT").setBackground(COLORS.HOT).setFontColor(COLORS.HEADER_TEXT).setRanges([sheet.getRange(4, 14, 1000, 1)]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("WARM").setBackground(COLORS.WARM).setRanges([sheet.getRange(4, 14, 1000, 1)]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("COLD").setBackground(COLORS.COLD).setFontColor(COLORS.HEADER_TEXT).setRanges([sheet.getRange(4, 14, 1000, 1)]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("WON").setBackground(COLORS.SUCCESS).setFontColor(COLORS.HEADER_TEXT).setRanges([sheet.getRange(4, 13, 1000, 1)]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("LOST").setBackground(COLORS.NEUTRAL).setRanges([sheet.getRange(4, 13, 1000, 1)]).build(),
+    ];
+    sheet.setConditionalFormatRules(rules);
+    sheet.setColumnWidths(1, 12, 18, 20, 25, 15, 20, 18, 15, 15, 15, 12, 12, 15, 15, 18, 30);
+    logInfo("Leads sheet built");
+  } catch (e) { logError("buildLeadsSheet", e); }
+}
+
+function buildScoringRulesSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.SCORING_RULES);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.SCORING_RULES); } else { sheet.clear(); }
+    const data = [
+      ["LEAD SCORING RULES", "", "", "", ""],
+      ["", "", "", "", ""],
+      ["Rule Name", "Field", "Condition", "Points", "Active"],
+      ["Budget High", "Budget", "contains 50000 OR >50000", 30, "YES"],
+      ["Budget Medium", "Budget", "contains 10000 OR >10000", 20, "YES"],
+      ["Budget Low", "Budget", "contains 1000 OR <1000", 5, "YES"],
+      ["Timeline Urgent", "Timeline", "contains urgent OR this week OR immediately", 25, "YES"],
+      ["Timeline Soon", "Timeline", "contains this month OR soon", 15, "YES"],
+      ["Timeline Later", "Timeline", "contains later OR next quarter", 5, "YES"],
+      ["Decision Maker", "Job Title", "contains CEO OR CTO OR Director OR Manager OR Head", 20, "YES"],
+      ["Enterprise Company", "Company", "contains Inc OR Corp OR Ltd OR LLC OR Enterprise", 15, "YES"],
+      ["Tech Industry", "Industry", "contains tech OR software OR SaaS OR IT", 10, "YES"],
+      ["Referral Source", "Source", "contains referral OR partner OR friend", 15, "YES"],
+      ["Website Source", "Source", "contains website OR landing OR organic", 10, "YES"],
+      ["Social Source", "Source", "contains social OR instagram OR linkedin", 5, "YES"],
+      ["Has Phone", "Phone", "is not empty", 10, "YES"],
+      ["Has Company", "Company", "is not empty", 10, "YES"],
+    ];
+    sheet.getRange(1, 1, data.length, 5).setValues(data);
+    sheet.getRange(1, 1, 1, 5).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(3, 1, 1, 5).setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold");
+    sheet.setColumnWidths(1, 20, 15, 25, 10, 10);
+    logInfo("Scoring Rules sheet built");
+  } catch (e) { logError("buildScoringRulesSheet", e); }
+}
+
+function buildFollowUpLogSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.FOLLOW_UP_LOG);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.FOLLOW_UP_LOG); } else { sheet.clear(); }
+    const data = [
+      ["FOLLOW-UP SEQUENCE LOG", "", "", "", "", "", ""],
+      ["", "", "", "", "", "", ""],
+      ["Lead ID", "Email", "Step 1 Sent", "Step 2 Sent", "Step 3 Sent", "Replied", "Converted"],
+    ];
+    sheet.getRange(1, 1, data.length, 7).setValues(data);
+    sheet.getRange(1, 1, 1, 7).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(3, 1, 1, 7).setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold");
+    sheet.setColumnWidths(1, 12, 25, 15, 15, 15, 12, 12);
+    logInfo("Follow Up Log sheet built");
+  } catch (e) { logError("buildFollowUpLogSheet", e); }
+}
+
+function buildEmailTemplatesSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.EMAIL_TEMPLATES);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.EMAIL_TEMPLATES); } else { sheet.clear(); }
+    const data = [
+      ["EMAIL TEMPLATES", "", "", "", "", "", "", ""],
+      ["", "", "", "", "", "", "", ""],
+      ["Template ID", "Template Name", "Subject", "HTML Body", "Plain Text Body", "Trigger Condition", "Active", "Usage Count"],
+      ["welcome_hot", "Welcome - Hot Lead", "{{NAME}}, let's talk this week", 
+       "<html><body><h2 style='color:#EA4335'>High Priority Lead</h2><p>Hi {{NAME}},</p><p>Thanks for reaching out to {{BUSINESS_NAME}}. Your request has been flagged as HIGH PRIORITY.</p><p><strong>Next step:</strong> Book a call with us this week.</p><p><a href='#' style='background:#EA4335;color:white;padding:12px 30px;text-decoration:none;border-radius:5px'>Book a Call</a></p><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nThanks for reaching out to {{BUSINESS_NAME}}. Your request has been flagged as HIGH PRIORITY.\n\nNext step: Book a call with us this week.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "priority=HOT", "YES", "0"],
+      ["welcome_warm", "Welcome - Warm Lead", "Thanks for your interest, {{NAME}}", 
+       "<html><body><h2 style='color:#FBBC04'>Welcome!</h2><p>Hi {{NAME}},</p><p>Thanks for your interest in {{BUSINESS_NAME}}. We've received your details and will get back to you within 24 hours.</p><p>In the meantime, check out our resources:</p><ul><li>Case Studies</li><li>Pricing Guide</li><li>FAQ</li></ul><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nThanks for your interest in {{BUSINESS_NAME}}. We've received your details and will get back to you within 24 hours.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "priority=WARM", "YES", "0"],
+      ["welcome_cold", "Welcome - Cold Lead", "Welcome to {{BUSINESS_NAME}}", 
+       "<html><body><h2 style='color:#4285F4'>Welcome!</h2><p>Hi {{NAME}},</p><p>Thanks for connecting with {{BUSINESS_NAME}}. We've added you to our newsletter and will send you valuable insights.</p><p>No spam. Only value.</p><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nThanks for connecting with {{BUSINESS_NAME}}. We've added you to our newsletter and will send you valuable insights.\n\nNo spam. Only value.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "priority=COLD", "YES", "0"],
+      ["followup_1", "Follow-Up Day 1", "Quick question, {{NAME}}", 
+       "<html><body><p>Hi {{NAME}},</p><p>Just following up on your inquiry. Did you get a chance to review our proposal?</p><p>Let me know if you have any questions.</p><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nJust following up on your inquiry. Did you get a chance to review our proposal?\n\nLet me know if you have any questions.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "step=1 AND days=1", "YES", "0"],
+      ["followup_2", "Follow-Up Day 3", "{{NAME}}, one more thing", 
+       "<html><body><p>Hi {{NAME}},</p><p>I wanted to share a case study that might be relevant to your situation.</p><p><a href='#'>View Case Study</a></p><p>Let me know if you'd like to discuss.</p><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nI wanted to share a case study that might be relevant to your situation.\n\nLet me know if you'd like to discuss.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "step=2 AND days=3", "YES", "0"],
+      ["followup_3", "Follow-Up Day 7", "Last follow-up, {{NAME}}", 
+       "<html><body><p>Hi {{NAME}},</p><p>This is my last follow-up. If now is not the right time, I completely understand.</p><p>Feel free to reach out whenever you're ready.</p><p>Best,<br>{{BUSINESS_NAME}} Team</p></body></html>",
+       "Hi {{NAME}},\n\nThis is my last follow-up. If now is not the right time, I completely understand.\n\nFeel free to reach out whenever you're ready.\n\nBest,\n{{BUSINESS_NAME}} Team",
+       "step=3 AND days=7", "YES", "0"],
+    ];
+    sheet.getRange(1, 1, data.length, 8).setValues(data);
+    sheet.getRange(1, 1, 1, 8).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(3, 1, 1, 8).setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold");
+    sheet.setColumnWidth(1, 15); sheet.setColumnWidth(2, 20); sheet.setColumnWidth(3, 30); sheet.setColumnWidth(4, 45); sheet.setColumnWidth(5, 35); sheet.setColumnWidth(6, 25); sheet.setColumnWidth(7, 10); sheet.setColumnWidth(8, 12);
+    logInfo("Email Templates sheet built");
+  } catch (e) { logError("buildEmailTemplatesSheet", e); }
+}
+
+function buildAnalyticsSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.ANALYTICS);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.ANALYTICS); } else { sheet.clear(); }
+    const data = [
+      ["LEAD CAPTURE ANALYTICS", "", "", ""],
+      ["", "", "", ""],
+      ["METRIC", "VALUE", "TREND", "LAST UPDATED"],
+      ["Total Leads", "=COUNTA('Leads'!A:A)-1", "up", "=NOW()"],
+      ["Hot Leads", "=COUNTIF('Leads'!N:N,"HOT")", "up", "=NOW()"],
+      ["Warm Leads", "=COUNTIF('Leads'!N:N,"WARM")", "up", "=NOW()"],
+      ["Cold Leads", "=COUNTIF('Leads'!N:N,"COLD")", "up", "=NOW()"],
+      ["Avg Lead Score", "=IF(COUNTA('Leads'!A:A)>1,ROUND(AVERAGE('Leads'!L:L),1),"N/A")", "stable", "=NOW()"],
+      ["Conversion Rate", "=IF(COUNTA('Leads'!A:A)>1,ROUND(COUNTIF('Leads'!M:M,"WON")/(COUNTA('Leads'!A:A)-1)*100,1)&"%","0%")", "up", "=NOW()"],
+      ["Emails Sent", "=COUNTIF('Follow Up Log'!C:C,"YES")+COUNTIF('Follow Up Log'!D:D,"YES")+COUNTIF('Follow Up Log'!E:E,"YES")", "up", "=NOW()"],
+      ["", "", "", ""],
+      ["TOP SOURCES", "", "", ""],
+      ["Source", "Count", "Hot Rate", ""],
+      ["=UNIQUE('Leads'!K:K)", "=COUNTIF('Leads'!K:K,A15)", "=IF(COUNTIF('Leads'!K:K,A15)>0,ROUND(COUNTIFS('Leads'!K:K,A15,'Leads'!N:N,"HOT")/COUNTIF('Leads'!K:K,A15)*100,1)&"%","0%")", ""],
+    ];
+    sheet.getRange(1, 1, data.length, 4).setValues(data);
+    sheet.getRange(1, 1, 1, 4).mergeAcross().setBackground(COLORS.HEADER_BG).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    [3, 13].forEach(row => { sheet.getRange(row, 1, 1, 4).mergeAcross().setBackground(COLORS.INFO).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold"); });
+    sheet.setColumnWidths(1, 30, 15, 15, 20);
+    logInfo("Analytics sheet built");
+  } catch (e) { logError("buildAnalyticsSheet", e); }
+}
+
+function buildErrorLogSheet(ss) {
+  try {
+    let sheet = ss.getSheetByName(SHEETS.ERROR_LOG);
+    if (!sheet) { sheet = ss.insertSheet(SHEETS.ERROR_LOG); } else { sheet.clear(); }
+    const data = [
+      ["ERROR LOG", "", "", "", "", ""],
+      ["", "", "", "", "", ""],
+      ["Timestamp", "Function", "Error Message", "Stack Trace", "Severity", "Resolved"],
+    ];
+    sheet.getRange(1, 1, data.length, 6).setValues(data);
+    sheet.getRange(1, 1, 1, 6).mergeAcross().setBackground(COLORS.ERROR).setFontColor(COLORS.HEADER_TEXT).setFontSize(14).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(3, 1, 1, 6).setBackground(COLORS.ERROR).setFontColor(COLORS.HEADER_TEXT).setFontWeight("bold");
+    sheet.setColumnWidths(1, 20, 20, 40, 30, 12);
+    logInfo("Error Log sheet built");
+  } catch (e) { logError("buildErrorLogSheet", e); }
+}
+
+function linkFormToSheet(ss) {
+  try {
+    const existingForms = FormApp.getFormsByDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    if (existingForms.length > 0) { logInfo("Form already linked: " + existingForms[0].getPublishedUrl()); return existingForms[0]; }
+    const form = FormApp.create(CONFIG.BUSINESS_NAME + " - Lead Capture Form");
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    form.setConfirmationMessage("Thank you! We will contact you shortly.");
+    form.setCollectEmail(true);
+    form.addTextItem().setTitle("Name").setRequired(true);
+    form.addTextItem().setTitle("Phone").setRequired(false);
+    form.addTextItem().setTitle("Company").setRequired(false);
+    form.addTextItem().setTitle("Job Title").setRequired(false);
+    const industryItem = form.addMultipleChoiceItem().setTitle("Industry");
+    industryItem.setChoiceValues(["Technology", "Healthcare", "Finance", "Education", "Retail", "Manufacturing", "Other"]);
+    const budgetItem = form.addMultipleChoiceItem().setTitle("Budget Range");
+    budgetItem.setChoiceValues(["Under $1,000", "$1,000 - $10,000", "$10,000 - $50,000", "$50,000+", "Not sure"]);
+    const timelineItem = form.addMultipleChoiceItem().setTitle("Timeline");
+    timelineItem.setChoiceValues(["Immediately", "This week", "This month", "Next quarter", "Just exploring"]);
+    const sourceItem = form.addMultipleChoiceItem().setTitle("How did you hear about us?");
+    sourceItem.setChoiceValues(["Website", "Social Media", "Referral", "Google Search", "Advertisement", "Other"]);
+    form.addParagraphTextItem().setTitle("What are you looking for?").setRequired(true);
+    logInfo("New form created and linked: " + form.getPublishedUrl());
+    return form;
+  } catch (e) { logError("linkFormToSheet", e); return null; }
+}
+
+function installFormTriggers() {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(trigger => {
+      if (trigger.getHandlerFunction() === "onFormSubmitHandler" || trigger.getHandlerFunction() === "processFollowUpSequence" || trigger.getHandlerFunction() === "sendDailyLeadDigest") {
+        ScriptApp.deleteTrigger(trigger);
+      }
+    });
+    ScriptApp.newTrigger("onFormSubmitHandler").forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create();
+    ScriptApp.newTrigger("processFollowUpSequence").timeBased().everyDays(1).atHour(10).create();
+    ScriptApp.newTrigger("sendDailyLeadDigest").timeBased().everyDays(1).atHour(9).create();
+    logInfo("Triggers installed: onFormSubmit, follow-up (daily 10AM), digest (daily 9AM)");
+  } catch (e) { logError("installFormTriggers", e); }
+}
+
+function onFormSubmitHandler(e) {
+  const startTime = Date.now();
+  const lock = LockService.getScriptLock();
+  try {
+    if (!lock.tryLock(30000)) { logError("onFormSubmitHandler", new Error("Could not acquire lock")); return; }
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) throw new Error("Spreadsheet not accessible");
+    const namedValues = e.namedValues;
+    const responseRow = e.range.getRow();
+    const email = safeGet(namedValues, "Email Address") || safeGet(namedValues, "Email") || "";
+    const name = safeGet(namedValues, "Name") || "Unknown";
+    const phone = safeGet(namedValues, "Phone") || "";
+    const company = safeGet(namedValues, "Company") || "";
+    const jobTitle = safeGet(namedValues, "Job Title") || "";
+    const industry = safeGet(namedValues, "Industry") || "Other";
+    const budget = safeGet(namedValues, "Budget Range") || "Not sure";
+    const timeline = safeGet(namedValues, "Timeline") || "Just exploring";
+    const source = safeGet(namedValues, "How did you hear about us?") || "Unknown";
+    const message = safeGet(namedValues, "What are you looking for?") || "";
+    const timestamp = safeGet(namedValues, "Timestamp") || new Date().toISOString();
+    const leadId = "LEAD-" + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyyMMdd") + "-" + Math.floor(Math.random() * 10000);
+    if (isDuplicateLead(email)) { logAudit(timestamp, "DUPLICATE_BLOCK", leadId, email, "DUPLICATE", "Duplicate email detected", Date.now() - startTime); return; }
+    const leadScore = CONFIG.ENABLE_LEAD_SCORING ? calculateLeadScore(namedValues) : 50;
+    const priority = leadScore >= CONFIG.LEAD_SCORE_HOT_THRESHOLD ? "HOT" : (leadScore >= CONFIG.LEAD_SCORE_WARM_THRESHOLD ? "WARM" : "COLD");
+    const status = "NEW";
+    recordLead(ss, leadId, timestamp, name, email, phone, company, jobTitle, industry, budget, timeline, source, leadScore, status, priority, message);
+    if (CONFIG.ENABLE_TELEGRAM_ALERTS) sendTelegramAlert(leadId, name, email, company, jobTitle, industry, budget, timeline, source, leadScore, priority, message);
+    if (CONFIG.ENABLE_WELCOME_EMAILS) sendWelcomeEmail(name, email, priority, leadScore);
+    if (CONFIG.ENABLE_FOLLOW_UP_SEQUENCE) initializeFollowUpSequence(leadId, email);
+    syncToAirtable(leadId, timestamp, name, email, phone, company, jobTitle, industry, budget, timeline, source, leadScore, status, priority, message);
+    logAudit(timestamp, "LEAD_CAPTURED", leadId, email, priority, "Lead captured with score " + leadScore, Date.now() - startTime);
+    updateSettingsCounters(ss);
+    logInfo("Lead captured: " + leadId + " (Score: " + leadScore + ", Priority: " + priority + ")");
+  } catch (error) { logError("onFormSubmitHandler", error); logAudit(new Date().toISOString(), "ERROR", "", "", "", "FAILED", error.message, Date.now() - startTime); } finally { lock.releaseLock(); }
+}
+
+function calculateLeadScore(namedValues) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.SCORING_RULES);
+    if (!sheet) return 50;
+    const data = sheet.getDataRange().getValues();
+    let score = 0;
+    for (let i = 3; i < data.length; i++) {
+      if (data[i][4] !== "YES") continue;
+      const field = data[i][1];
+      const condition = (data[i][2] || "").toLowerCase();
+      const points = parseInt(data[i][3]) || 0;
+      const value = (safeGet(namedValues, field) || "").toLowerCase();
+      if (condition.includes("contains")) {
+        const keywords = condition.replace("contains ", "").split(" or ");
+        keywords.forEach(kw => { if (value.includes(kw.trim())) score += points; });
+      } else if (condition.includes(">")) {
+        const num = parseInt(condition.replace(/[^0-9]/g, "")) || 0;
+        if (parseInt(value.replace(/[^0-9]/g, "")) > num) score += points;
+      } else if (condition.includes("<") && !condition.includes("contains")) {
+        const num = parseInt(condition.replace(/[^0-9]/g, "")) || 0;
+        if (parseInt(value.replace(/[^0-9]/g, "")) < num) score += points;
+      } else if (condition.includes("is not empty") && value.length > 0) {
+        score += points;
+      }
+    }
+    return Math.min(100, Math.max(0, score));
+  } catch (e) { logError("calculateLeadScore", e); return 50; }
+}
+
+function isDuplicateLead(email) {
+  try {
+    if (!email) return false;
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!sheet) return false;
+    const data = sheet.getDataRange().getValues();
+    const cutoff = new Date(Date.now() - CONFIG.DUPLICATE_CHECK_WINDOW_DAYS * 86400000);
+    for (let i = 3; i < data.length; i++) { if (data[i][3] === email && new Date(data[i][1]) > cutoff) return true; }
+    return false;
+  } catch (e) { logError("isDuplicateLead", e); return false; }
+}
+
+function recordLead(ss, leadId, timestamp, name, email, phone, company, jobTitle, industry, budget, timeline, source, leadScore, status, priority, message) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!sheet) return;
+    sheet.appendRow([leadId, timestamp, name, email, phone, company, jobTitle, industry, budget, timeline, source, leadScore, status, priority, timestamp, message]);
+  } catch (e) { logError("recordLead", e); }
+}
+
+function sendTelegramAlert(leadId, name, email, company, jobTitle, industry, budget, timeline, source, leadScore, priority, message) {
+  try {
+    if (!CONFIG.TELEGRAM_BOT_TOKEN || CONFIG.TELEGRAM_BOT_TOKEN === "YOUR_BOT_TOKEN") { logInfo("Telegram not configured, skipping alert"); return; }
+    const emoji = priority === "HOT" ? "🔥" : (priority === "WARM" ? "⚡" : "❄️");
+    const color = priority === "HOT" ? "#EA4335" : (priority === "WARM" ? "#FBBC04" : "#4285F4");
+    const text = emoji + " *NEW LEAD: " + priority + "*\n\n" +
+      "*Name:* " + name + "\n" +
+      "*Email:* " + email + "\n" +
+      "*Company:* " + (company || "N/A") + "\n" +
+      "*Job Title:* " + (jobTitle || "N/A") + "\n" +
+      "*Industry:* " + industry + "\n" +
+      "*Budget:* " + budget + "\n" +
+      "*Timeline:* " + timeline + "\n" +
+      "*Source:* " + source + "\n" +
+      "*Lead Score:* " + leadScore + "/100\n" +
+      "*Lead ID:* " + leadId + "\n\n" +
+      "*Message:* " + (message || "N/A") + "\n\n" +
+      "[View in Sheet]";
+    const url = "https://api.telegram.org/bot" + CONFIG.TELEGRAM_BOT_TOKEN + "/sendMessage";
+    const payload = { chat_id: CONFIG.TELEGRAM_CHAT_ID, text: text, parse_mode: "Markdown" };
+    const options = { method: "post", contentType: "application/json", payload: JSON.stringify(payload) };
+    UrlFetchApp.fetch(url, options);
+    logInfo("Telegram alert sent for lead: " + leadId);
+  } catch (e) { logError("sendTelegramAlert", e); }
+}
+
+function sendWelcomeEmail(name, email, priority, leadScore) {
+  try {
+    if (!isValidEmail(email)) return;
+    const template = getTemplateByCondition("priority=" + priority);
+    if (!template) return;
+    const variables = { NAME: name, EMAIL: email, BUSINESS_NAME: CONFIG.BUSINESS_NAME, REPLY_TO_EMAIL: CONFIG.REPLY_TO_EMAIL, LEAD_SCORE: leadScore, YEAR: new Date().getFullYear() };
+    const subject = renderTemplate(template.subject, variables);
+    const htmlBody = renderTemplate(template.htmlBody, variables);
+    const plainBody = renderTemplate(template.plainBody, variables);
+    MailApp.sendEmail(email, subject, plainBody, { htmlBody: htmlBody, name: CONFIG.EMAIL_FROM_NAME, replyTo: CONFIG.REPLY_TO_EMAIL });
+    logInfo("Welcome email sent to: " + email + " (Template: " + template.id + ")");
+  } catch (e) { logError("sendWelcomeEmail", e); }
+}
+
+function initializeFollowUpSequence(leadId, email) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.FOLLOW_UP_LOG);
+    if (!sheet) return;
+    sheet.appendRow([leadId, email, "NO", "NO", "NO", "NO", "NO"]);
+    logInfo("Follow-up sequence initialized for: " + leadId);
+  } catch (e) { logError("initializeFollowUpSequence", e); }
+}
+
+function processFollowUpSequence() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const logSheet = ss.getSheetByName(SHEETS.FOLLOW_UP_LOG);
+    const leadsSheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!logSheet || !leadsSheet) return;
+    const logData = logSheet.getDataRange().getValues();
+    const leadsData = leadsSheet.getDataRange().getValues();
+    for (let i = 3; i < logData.length; i++) {
+      const leadId = logData[i][0];
+      const email = logData[i][1];
+      const step1Sent = logData[i][2];
+      const step2Sent = logData[i][3];
+      const step3Sent = logData[i][4];
+      const replied = logData[i][5];
+      const converted = logData[i][6];
+      if (converted === "YES" || replied === "YES") continue;
+      const leadRow = findLeadRow(leadsData, leadId);
+      if (!leadRow) continue;
+      const name = leadsData[leadRow][2];
+      const priority = leadsData[leadRow][13];
+      const captureDate = new Date(leadsData[leadRow][1]);
+      const daysSince = Math.floor((Date.now() - captureDate.getTime()) / 86400000);
+      if (step1Sent === "NO" && daysSince >= 1) { sendFollowUpEmail(name, email, "followup_1", leadId); logSheet.getRange(i+1, 3).setValue("YES"); }
+      else if (step2Sent === "NO" && daysSince >= 3) { sendFollowUpEmail(name, email, "followup_2", leadId); logSheet.getRange(i+1, 4).setValue("YES"); }
+      else if (step3Sent === "NO" && daysSince >= 7) { sendFollowUpEmail(name, email, "followup_3", leadId); logSheet.getRange(i+1, 5).setValue("YES"); }
+    }
+    logInfo("Follow-up sequence processed");
+  } catch (e) { logError("processFollowUpSequence", e); }
+}
+
+function sendFollowUpEmail(name, email, templateId, leadId) {
+  try {
+    if (!isValidEmail(email)) return;
+    const template = getTemplateById(templateId);
+    if (!template) return;
+    const variables = { NAME: name, EMAIL: email, BUSINESS_NAME: CONFIG.BUSINESS_NAME, REPLY_TO_EMAIL: CONFIG.REPLY_TO_EMAIL, LEAD_ID: leadId, YEAR: new Date().getFullYear() };
+    const subject = renderTemplate(template.subject, variables);
+    const htmlBody = renderTemplate(template.htmlBody, variables);
+    const plainBody = renderTemplate(template.plainBody, variables);
+    MailApp.sendEmail(email, subject, plainBody, { htmlBody: htmlBody, name: CONFIG.EMAIL_FROM_NAME, replyTo: CONFIG.REPLY_TO_EMAIL });
+    logInfo("Follow-up email sent: " + templateId + " to " + email);
+  } catch (e) { logError("sendFollowUpEmail", e); }
+}
+
+function syncToAirtable(leadId, timestamp, name, email, phone, company, jobTitle, industry, budget, timeline, source, leadScore, status, priority, message) {
+  try {
+    if (!CONFIG.AIRTABLE_API_KEY || CONFIG.AIRTABLE_API_KEY === "YOUR_AIRTABLE_API_KEY") { logInfo("Airtable not configured, skipping sync"); return; }
+    const url = "https://api.airtable.com/v0/" + CONFIG.AIRTABLE_BASE_ID + "/" + encodeURIComponent(CONFIG.AIRTABLE_TABLE_NAME);
+    const payload = { fields: { "Lead ID": leadId, "Timestamp": timestamp, "Name": name, "Email": email, "Phone": phone || "", "Company": company || "", "Job Title": jobTitle || "", "Industry": industry, "Budget": budget, "Timeline": timeline, "Source": source, "Lead Score": leadScore, "Status": status, "Priority": priority, "Message": message || "" } };
+    const options = { method: "post", headers: { "Authorization": "Bearer " + CONFIG.AIRTABLE_API_KEY, "Content-Type": "application/json" }, payload: JSON.stringify(payload) };
+    UrlFetchApp.fetch(url, options);
+    logInfo("Lead synced to Airtable: " + leadId);
+  } catch (e) { logError("syncToAirtable", e); }
+}
+
+function sendDailyLeadDigest() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const leadsSheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!leadsSheet) return;
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = Utilities.formatDate(yesterday, Session.getScriptTimeZone(), "yyyy-MM-dd");
+    const data = leadsSheet.getDataRange().getValues();
+    let newLeads = 0, hotLeads = 0, warmLeads = 0, coldLeads = 0, totalScore = 0;
+    for (let i = 3; i < data.length; i++) {
+      const rowDate = Utilities.formatDate(new Date(data[i][1]), Session.getScriptTimeZone(), "yyyy-MM-dd");
+      if (rowDate === yesterdayStr) {
+        newLeads++;
+        const priority = data[i][13];
+        if (priority === "HOT") hotLeads++; else if (priority === "WARM") warmLeads++; else coldLeads++;
+        totalScore += parseInt(data[i][12]) || 0;
+      }
+    }
+    const avgScore = newLeads > 0 ? Math.round(totalScore / newLeads) : 0;
+    const htmlBody = "<html><body><h2>Daily Lead Digest - " + yesterdayStr + "</h2><table style='width:100%;border-collapse:collapse'><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>New Leads</td><td style='padding:10px;border-bottom:1px solid #ddd'>" + newLeads + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#EA4335'>Hot Leads</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#EA4335'>" + hotLeads + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#FBBC04'>Warm Leads</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#FBBC04'>" + warmLeads + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#4285F4'>Cold Leads</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#4285F4'>" + coldLeads + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>Avg Score</td><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>" + avgScore + "/100</td></tr></table><p style='margin-top:30px;color:#666;font-size:12px'>Automated digest from " + CONFIG.BUSINESS_NAME + "</p></body></html>";
+    const plainBody = "Daily Lead Digest - " + yesterdayStr + "\n\nNew Leads: " + newLeads + "\nHot: " + hotLeads + "\nWarm: " + warmLeads + "\nCold: " + coldLeads + "\nAvg Score: " + avgScore + "/100";
+    CONFIG.ADMIN_EMAILS.forEach(recipient => { if (isValidEmail(recipient)) { MailApp.sendEmail(recipient, "Daily Lead Digest - " + yesterdayStr, plainBody, { htmlBody: htmlBody, name: CONFIG.BUSINESS_NAME + " Leads" }); } });
+    logInfo("Daily digest sent for " + yesterdayStr);
+  } catch (e) { logError("sendDailyLeadDigest", e); }
+}
+
+function findLeadRow(leadsData, leadId) {
+  for (let i = 3; i < leadsData.length; i++) { if (leadsData[i][0] === leadId) return i; }
+  return null;
+}
+
+function getTemplateByCondition(condition) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.EMAIL_TEMPLATES);
+    if (!sheet) return null;
+    const data = sheet.getDataRange().getValues();
+    for (let i = 3; i < data.length; i++) { if (data[i][6] === "YES" && data[i][5] === condition) return { id: data[i][0], name: data[i][1], subject: data[i][2], htmlBody: data[i][3], plainBody: data[i][4] }; }
+    return null;
+  } catch (e) { logError("getTemplateByCondition", e); return null; }
+}
+
+function getTemplateById(templateId) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.EMAIL_TEMPLATES);
+    if (!sheet) return null;
+    const data = sheet.getDataRange().getValues();
+    for (let i = 3; i < data.length; i++) { if (data[i][0] === templateId) return { id: data[i][0], name: data[i][1], subject: data[i][2], htmlBody: data[i][3], plainBody: data[i][4] }; }
+    return null;
+  } catch (e) { logError("getTemplateById", e); return null; }
+}
+
+function renderTemplate(template, variables) {
+  let result = template;
+  for (const key in variables) { const regex = new RegExp("{{" + key + "}}", "g"); result = result.replace(regex, variables[key] || ""); }
+  result = result.replace(/{{[A-Z_]+}}/g, "");
+  return result;
+}
+
+function safeGet(namedValues, key) { if (!namedValues || !namedValues[key]) return ""; const val = namedValues[key]; return Array.isArray(val) ? val[0] : val; }
+function isValidEmail(email) { const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/; return emailRegex.test(email); }
+
+function updateSettingsCounters(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.SETTINGS);
+    if (!sheet) return;
+    const leadsSheet = ss.getSheetByName(SHEETS.LEADS);
+    const totalLeads = leadsSheet ? Math.max(0, leadsSheet.getLastRow() - 3) : 0;
+    const hotLeads = leadsSheet ? leadsSheet.getRange(4, 14, leadsSheet.getLastRow(), 1).getValues().filter(v => v[0] === "HOT").length : 0;
+    const warmLeads = leadsSheet ? leadsSheet.getRange(4, 14, leadsSheet.getLastRow(), 1).getValues().filter(v => v[0] === "WARM").length : 0;
+    const coldLeads = leadsSheet ? leadsSheet.getRange(4, 14, leadsSheet.getLastRow(), 1).getValues().filter(v => v[0] === "COLD").length : 0;
+    const wonLeads = leadsSheet ? leadsSheet.getRange(4, 13, leadsSheet.getLastRow(), 1).getValues().filter(v => v[0] === "WON").length : 0;
+    const conversionRate = totalLeads > 0 ? Math.round((wonLeads / totalLeads) * 100) + "%" : "0%";
+    sheet.getRange(31, 2).setValue(totalLeads);
+    sheet.getRange(32, 2).setValue(hotLeads);
+    sheet.getRange(33, 2).setValue(warmLeads);
+    sheet.getRange(34, 2).setValue(coldLeads);
+    sheet.getRange(35, 2).setValue(conversionRate);
+  } catch (e) { logError("updateSettingsCounters", e); }
+}
+
+function refreshAnalytics(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.ANALYTICS);
+    if (!sheet) return;
+    sheet.getRange(4, 2).setFormula("=COUNTA('Leads'!A:A)-1");
+    sheet.getRange(5, 2).setFormula("=COUNTIF('Leads'!N:N,"HOT")");
+    logInfo("Analytics refreshed");
+  } catch (e) { logError("refreshAnalytics", e); }
+}
+
+function getOrCreateSpreadsheet() {
+  try { return SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { logError("getOrCreateSpreadsheet", e); return null; }
+}
+
+function logInfo(message) { try { console.log("[INFO] " + message); } catch (e) {} }
+function logError(functionName, error) {
+  try {
+    console.error("[ERROR] " + functionName + ": " + error.message);
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) return;
+    const sheet = ss.getSheetByName(SHEETS.ERROR_LOG);
+    if (!sheet) return;
+    sheet.appendRow([new Date(), functionName, error.message, error.stack || "", "HIGH", "NO"]);
+  } catch (e) {}
+}
+function logAudit(timestamp, eventType, leadId, email, status, details, duration) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) return;
+    const sheet = ss.getSheetByName(SHEETS.ANALYTICS);
+    if (!sheet) return;
+  } catch (e) { logError("logAudit", e); }
+}
+
+function createCustomMenu() {
+  try {
+    SpreadsheetApp.getUi().createMenu("Lead Capture")
+      .addItem("Initialize System", "initializeLeadCapture")
+      .addItem("Send Test Telegram", "sendTestTelegram")
+      .addItem("Send Test Email", "sendTestWelcomeEmail")
+      .addItem("Process Follow-Up Now", "processFollowUpSequence")
+      .addItem("Send Daily Digest Now", "sendDailyLeadDigest")
+      .addItem("Refresh Analytics", "refreshAnalyticsManual")
+      .addItem("View Form URL", "showFormUrl")
+      .addSeparator()
+      .addItem("Install Triggers", "installFormTriggers")
+      .addItem("Remove Triggers", "removeAllTriggers")
+      .addToUi();
+    logInfo("Custom menu created");
+  } catch (e) { logError("createCustomMenu", e); }
+}
+
+function sendTestTelegram() {
+  try {
+    if (!CONFIG.TELEGRAM_BOT_TOKEN || CONFIG.TELEGRAM_BOT_TOKEN === "YOUR_BOT_TOKEN") { SpreadsheetApp.getUi().alert("Telegram not configured. Add bot token in CONFIG."); return; }
+    const text = "🔥 *TEST ALERT*\n\nThis is a test from your Lead Capture System.\n\nIf you see this, Telegram is working!";
+    const url = "https://api.telegram.org/bot" + CONFIG.TELEGRAM_BOT_TOKEN + "/sendMessage";
+    const payload = { chat_id: CONFIG.TELEGRAM_CHAT_ID, text: text, parse_mode: "Markdown" };
+    const options = { method: "post", contentType: "application/json", payload: JSON.stringify(payload) };
+    UrlFetchApp.fetch(url, options);
+    SpreadsheetApp.getUi().alert("Test Telegram sent!");
+  } catch (e) { logError("sendTestTelegram", e); SpreadsheetApp.getUi().alert("Error: " + e.message); }
+}
+
+function sendTestWelcomeEmail() {
+  try {
+    const template = getTemplateByCondition("priority=WARM");
+    if (!template) { SpreadsheetApp.getUi().alert("No template found"); return; }
+    const variables = { NAME: "Test User", EMAIL: "test@example.com", BUSINESS_NAME: CONFIG.BUSINESS_NAME, REPLY_TO_EMAIL: CONFIG.REPLY_TO_EMAIL, LEAD_SCORE: 65, YEAR: new Date().getFullYear() };
+    const subject = renderTemplate(template.subject, variables);
+    const htmlBody = renderTemplate(template.htmlBody, variables);
+    const plainBody = renderTemplate(template.plainBody, variables);
+    MailApp.sendEmail(Session.getActiveUser().getEmail(), subject, plainBody, { htmlBody: htmlBody, name: CONFIG.EMAIL_FROM_NAME, replyTo: CONFIG.REPLY_TO_EMAIL });
+    SpreadsheetApp.getUi().alert("Test welcome email sent!");
+  } catch (e) { logError("sendTestWelcomeEmail", e); SpreadsheetApp.getUi().alert("Error: " + e.message); }
+}
+
+function refreshAnalyticsManual() { try { const ss = getOrCreateSpreadsheet(); refreshAnalytics(ss); SpreadsheetApp.getUi().alert("Analytics refreshed!"); } catch (e) { logError("refreshAnalyticsManual", e); } }
+function showFormUrl() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const forms = FormApp.getFormsByDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    if (forms.length > 0) { SpreadsheetApp.getUi().alert("Form URL: " + forms[0].getPublishedUrl()); } else { SpreadsheetApp.getUi().alert("No form linked yet. Run Initialize first."); }
+  } catch (e) { logError("showFormUrl", e); }
+}
+function removeAllTriggers() {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(trigger => ScriptApp.deleteTrigger(trigger));
+    SpreadsheetApp.getUi().alert("All triggers removed.");
+    logInfo("All triggers removed");
+  } catch (e) { logError("removeAllTriggers", e); }
+}
+
+function populateSampleData(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.LEADS);
+    if (!sheet) return;
+    const sampleData = [
+      ["LEAD-20260617-4821", new Date(), "John Doe", "john@example.com", "+91-9876543210", "Acme Corp", "CTO", "Technology", "$50,000+", "This week", "Website", 85, "NEW", "HOT", new Date(), "Looking for enterprise solution"],
+      ["LEAD-20260617-4822", new Date(), "Jane Smith", "jane@example.com", "+91-9876543211", "TechStart", "Manager", "Finance", "$10,000 - $50,000", "This month", "Referral", 55, "NEW", "WARM", new Date(), "Interested in demo"],
+      ["LEAD-20260617-4823", new Date(), "Mike Ross", "mike@example.com", "", "", "", "Other", "Under $1,000", "Just exploring", "Social Media", 15, "NEW", "COLD", new Date(), "Just browsing"],
+    ];
+    sampleData.forEach(row => { sheet.appendRow(row); });
+    logInfo("Sample data populated");
+  } catch (e) { logError("populateSampleData", e); }
+}
+
+function onOpen() { createCustomMenu(); }
+.SALES_TEAM_EMAILS.forEach(recipient => { if (isValidEmail(recipient)) { MailApp.sendEmail(recipient, "Daily Lead Digest - " + yesterdayStr, plainBody, { htmlBody: htmlBody, name: CONFIG.BUSINESS_NAME + " Digest" }); } });
+    logInfo("Daily digest sent for " + yesterdayStr);
+  } catch (e) { logError("sendDailyDigest", e); }
+}
+
+function sendWeeklyReport() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const crmSheet = ss.getSheetByName(SHEETS.LEADS_CRM);
+    const pipeSheet = ss.getSheetByName(SHEETS.SALES_PIPELINE);
+    if (!crmSheet || !pipeSheet) return;
+    const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - 7);
+    const crmData = crmSheet.getDataRange().getValues();
+    let weekLeads = 0, weekHot = 0, weekWon = 0, weekLost = 0, totalValue = 0;
+    for (let i = 3; i < crmData.length; i++) {
+      const rowDate = new Date(crmData[i][1]);
+      if (rowDate >= weekAgo) { weekLeads++; if (crmData[i][10] === "HOT") weekHot++; }
+    }
+    const pipeData = pipeSheet.getDataRange().getValues();
+    for (let i = 3; i < pipeData.length; i++) {
+      if (pipeData[i][4] === "Won") { weekWon++; totalValue += parseInt(pipeData[i][5]) || 0; }
+      else if (pipeData[i][4] === "Lost") weekLost++;
+    }
+    const conversionRate = weekLeads > 0 ? Math.round((weekWon / weekLeads) * 100) : 0;
+    const htmlBody = "<html><body><h2>Weekly Lead Report</h2><table style='width:100%;border-collapse:collapse'><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>New Leads (7d)</td><td style='padding:10px;border-bottom:1px solid #ddd'>" + weekLeads + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#EA4335'>Hot Leads</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#EA4335'>" + weekHot + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#34A853'>Deals Won</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#34A853'>" + weekWon + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold;color:#EA4335'>Deals Lost</td><td style='padding:10px;border-bottom:1px solid #ddd;color:#EA4335'>" + weekLost + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>Pipeline Value</td><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>$" + totalValue.toLocaleString() + "</td></tr><tr><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>Conversion Rate</td><td style='padding:10px;border-bottom:1px solid #ddd;font-weight:bold'>" + conversionRate + "%</td></tr></table><p style='margin-top:30px;color:#666;font-size:12px'>Automated weekly report from " + CONFIG.BUSINESS_NAME + "</p></body></html>";
+    const plainBody = "Weekly Lead Report\n\nNew Leads: " + weekLeads + "\nHot: " + weekHot + "\nWon: " + weekWon + "\nLost: " + weekLost + "\nPipeline Value: $" + totalValue + "\nConversion Rate: " + conversionRate + "%";
+    CONFIG.ADMIN_EMAILS.forEach(recipient => { if (isValidEmail(recipient)) { MailApp.sendEmail(recipient, "Weekly Lead Report", plainBody, { htmlBody: htmlBody, name: CONFIG.BUSINESS_NAME + " Reports" }); } });
+    logInfo("Weekly report sent");
+  } catch (e) { logError("sendWeeklyReport", e); }
+}
+
+function isValidEmail(email) { const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/; return emailRegex.test(email); }
+
+function calculateSpamScore(name, message, email, budget) {
+  let score = 0;
+  const lowerName = name.toLowerCase(); const lowerMessage = message.toLowerCase(); const lowerEmail = email.toLowerCase();
+  const spamPatterns = ["viagra", "casino", "lottery", "winner", "million dollars", "click here", "act now", "limited time", "free money", "make money fast", "crypto investment", "bitcoin", "forex", "loan approval"];
+  spamPatterns.forEach(pattern => { if (lowerMessage.includes(pattern)) score += 3; });
+  if (lowerEmail.includes("temp") || lowerEmail.includes("throwaway") || lowerEmail.includes("mailinator")) score += 3;
+  if (budget.toLowerCase().includes("million") || budget.toLowerCase().includes("billion")) score += 5;
+  const exclamationCount = (message.match(/!/g) || []).length; if (exclamationCount > 5) score += 2;
+  if (message.length < 10) score += 1; if (message.length > 5000) score += 1;
+  return score;
+}
+
+function isDuplicateKey(keyHash) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.PROCESSED_KEYS);
+    if (!sheet) return false;
+    const data = sheet.getDataRange().getValues();
+    for (let i = 2; i < data.length; i++) { if (data[i][0] === keyHash) return true; }
+    return false;
+  } catch (e) { logError("isDuplicateKey", e); return false; }
+}
+
+function isRecentDuplicate(email) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.PROCESSED_KEYS);
+    if (!sheet) return false;
+    const cutoff = new Date(Date.now() - CONFIG.BLOCK_DUPLICATE_EMAILS_WITHIN_MINUTES * 60000);
+    const data = sheet.getDataRange().getValues();
+    for (let i = 2; i < data.length; i++) { if (data[i][2] === email && new Date(data[i][1]) > cutoff) return true; }
+    return false;
+  } catch (e) { logError("isRecentDuplicate", e); return false; }
+}
+
+function recordProcessedKey(keyHash, email, status, leadScore, error) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const sheet = ss.getSheetByName(SHEETS.PROCESSED_KEYS);
+    if (!sheet) return;
+    sheet.appendRow([keyHash, new Date(), email, status, leadScore, error]);
+  } catch (e) { logError("recordProcessedKey", e); }
+}
+
+function updateFormStatus(ss, row, status, processingStatus) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.LEAD_CAPTURE_FORM);
+    if (!sheet) return;
+    sheet.getRange(row, 11).setValue(status);
+    sheet.getRange(row, 12).setValue(processingStatus);
+  } catch (e) { logError("updateFormStatus", e); }
+}
+
+function updateSettingsCounters(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.SETTINGS);
+    if (!sheet) return;
+    const crmSheet = ss.getSheetByName(SHEETS.LEADS_CRM);
+    const totalLeads = crmSheet ? Math.max(0, crmSheet.getLastRow() - 2) : 0;
+    const hotLeads = crmSheet ? crmSheet.getRange(2, 11, crmSheet.getLastRow(), 1).getValues().filter(v => v[0] === "HOT").length : 0;
+    const pipeSheet = ss.getSheetByName(SHEETS.SALES_PIPELINE);
+    const wonDeals = pipeSheet ? pipeSheet.getRange(2, 5, pipeSheet.getLastRow(), 1).getValues().filter(v => v[0] === "Won").length : 0;
+    const conversionRate = totalLeads > 0 ? Math.round((wonDeals / totalLeads) * 100) + "%" : "0%";
+    let totalScore = 0, scoreCount = 0;
+    if (crmSheet) { const scores = crmSheet.getRange(2, 10, crmSheet.getLastRow(), 1).getValues(); scores.forEach(s => { if (s[0]) { totalScore += parseInt(s[0]) || 0; scoreCount++; } }); }
+    const avgScore = scoreCount > 0 ? Math.round(totalScore / scoreCount) : 0;
+    sheet.getRange(30, 2).setValue(totalLeads);
+    sheet.getRange(31, 2).setValue(hotLeads);
+    sheet.getRange(32, 2).setValue(conversionRate);
+    sheet.getRange(33, 2).setValue(avgScore);
+  } catch (e) { logError("updateSettingsCounters", e); }
+}
+
+function refreshAnalytics(ss) {
+  try {
+    const sheet = ss.getSheetByName(SHEETS.ANALYTICS);
+    if (!sheet) return;
+    sheet.getRange(4, 2).setFormula("=COUNTA('Leads CRM'!A:A)-1");
+    sheet.getRange(5, 2).setFormula("=COUNTIF('Leads CRM'!K:K,"HOT")");
+    logInfo("Analytics refreshed");
+  } catch (e) { logError("refreshAnalytics", e); }
+}
+
+function renderTemplate(template, variables) {
+  let result = template;
+  for (const key in variables) { const regex = new RegExp("{{" + key + "}}", "g"); result = result.replace(regex, variables[key] || ""); }
+  result = result.replace(/{{[A-Z_]+}}/g, "");
+  return result;
+}
+
+function safeGet(namedValues, key) { if (!namedValues || !namedValues[key]) return ""; const val = namedValues[key]; return Array.isArray(val) ? val[0] : val; }
+
+function getOrCreateSpreadsheet() {
+  try { return SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { logError("getOrCreateSpreadsheet", e); return null; }
+}
+
+function logInfo(message) { try { console.log("[INFO] " + message); } catch (e) {} }
+
+function logError(functionName, error) {
+  try {
+    console.error("[ERROR] " + functionName + ": " + error.message);
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) return;
+    const sheet = ss.getSheetByName(SHEETS.ERROR_LOG);
+    if (!sheet) return;
+    sheet.appendRow([new Date(), functionName, error.message, error.stack || "", "HIGH", "NO"]);
+  } catch (e) {}
+}
+
+function logAudit(timestamp, eventType, leadId, email, leadScore, leadTemp, status, details, duration) {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    if (!ss) return;
+    const sheet = ss.getSheetByName(SHEETS.AUDIT_LOG);
+    if (!sheet) return;
+    sheet.appendRow([timestamp, eventType, leadId, email, leadScore, leadTemp, status, details, duration]);
+  } catch (e) { logError("logAudit", e); }
+}
+
+function createCustomMenu() {
+  try {
+    SpreadsheetApp.getUi().createMenu("Lead Capture")
+      .addItem("Initialize System", "initializeLeadCapture")
+      .addItem("Send Test Welcome Email", "sendTestWelcomeEmail")
+      .addItem("Run Follow-ups Now", "sendFollowUpEmails")
+      .addItem("Send Daily Digest Now", "sendDailyDigest")
+      .addItem("Send Weekly Report Now", "sendWeeklyReport")
+      .addItem("Refresh Analytics", "refreshAnalyticsManual")
+      .addItem("View Form URL", "showFormUrl")
+      .addSeparator()
+      .addItem("Install Triggers", "installTriggers")
+      .addItem("Remove Triggers", "removeAllTriggers")
+      .addToUi();
+    logInfo("Custom menu created");
+  } catch (e) { logError("createCustomMenu", e); }
+}
+
+function sendTestWelcomeEmail() {
+  try {
+    const template = { subject: "Welcome to {{BUSINESS_NAME}}", htmlBody: "<p>Hi {{NAME}},</p><p>Thanks for your interest!</p>", plainBody: "Hi {{NAME}}, thanks for your interest!" };
+    const variables = { NAME: "Test User", BUSINESS_NAME: CONFIG.BUSINESS_NAME };
+    const subject = renderTemplate(template.subject, variables);
+    const htmlBody = renderTemplate(template.htmlBody, variables);
+    const plainBody = renderTemplate(template.plainBody, variables);
+    MailApp.sendEmail(Session.getActiveUser().getEmail(), subject, plainBody, { htmlBody: htmlBody, name: CONFIG.EMAIL_FROM_NAME, replyTo: CONFIG.REPLY_TO_EMAIL });
+    SpreadsheetApp.getUi().alert("Test welcome email sent!");
+  } catch (e) { logError("sendTestWelcomeEmail", e); SpreadsheetApp.getUi().alert("Error: " + e.message); }
+}
+
+function refreshAnalyticsManual() { try { const ss = getOrCreateSpreadsheet(); refreshAnalytics(ss); SpreadsheetApp.getUi().alert("Analytics refreshed!"); } catch (e) { logError("refreshAnalyticsManual", e); } }
+
+function showFormUrl() {
+  try {
+    const ss = getOrCreateSpreadsheet();
+    const forms = FormApp.getFormsByDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    if (forms.length > 0) { SpreadsheetApp.getUi().alert("Form URL: " + forms[0].getPublishedUrl()); } else { SpreadsheetApp.getUi().alert("No form linked yet. Run Initialize first."); }
+  } catch (e) { logError("showFormUrl", e); }
+}
+
+function removeAllTriggers() {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(trigger => ScriptApp.deleteTrigger(trigger));
+    SpreadsheetApp.getUi().alert("All triggers removed.");
+    logInfo("All triggers removed");
+  } catch (e) { logError("removeAllTriggers", e); }
+}
+
+function populateSampleData(ss) {
+  try {
+    const formSheet = ss.getSheetByName(SHEETS.LEAD_CAPTURE_FORM);
+    if (formSheet) {
+      formSheet.appendRow([new Date(), "john@acme.com", "John Doe", "+1-555-0100", "Acme Corp", "$15000", "immediate", "referral", "Need a complete website redesign with e-commerce integration. Ready to start ASAP.", 85, "HOT", "DONE"]);
+      formSheet.appendRow([new Date(), "jane@techstart.io", "Jane Smith", "+1-555-0101", "TechStart", "$5000", "this_week", "organic", "Looking for automation consulting for our startup. Budget is flexible.", 62, "WARM", "DONE"]);
+      formSheet.appendRow([new Date(), "spam@tempmail.com", "Spam Bot", "", "", "million dollars", "immediate", "direct", "CLICK HERE TO WIN BIG!!! Act now!!! Limited time!!!", 0, "SPAM", "SPAM_DETECTED"]);
+    }
+    const crmSheet = ss.getSheetByName(SHEETS.LEADS_CRM);
+    if (crmSheet) {
+      crmSheet.appendRow(["LEAD-20260617-4821", new Date(), "John Doe", "john@acme.com", "+1-555-0100", "Acme Corp", "$15000", "immediate", "referral", 85, "HOT", "New", "", "", "High-value referral, urgent timeline"]);
+      crmSheet.appendRow(["LEAD-20260617-4822", new Date(), "Jane Smith", "jane@techstart.io", "+1-555-0101", "TechStart", "$5000", "this_week", "organic", 62, "WARM", "New", "", "", "Flexible budget, needs consulting"]);
+    }
+    const pipeSheet = ss.getSheetByName(SHEETS.SALES_PIPELINE);
+    if (pipeSheet) {
+      pipeSheet.appendRow(["LEAD-20260617-4821", "John Doe", "Acme Corp", 85, "New", 15000, "10%", "", ""]);
+      pipeSheet.appendRow(["LEAD-20260617-4822", "Jane Smith", "TechStart", 62, "New", 5000, "10%", "", ""]);
+    }
+    logInfo("Sample data populated");
+  } catch (e) { logError("populateSampleData", e); }
+}
+
+function onOpen() { createCustomMenu(); }
